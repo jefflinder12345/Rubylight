@@ -314,7 +314,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          $raw = gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100"
+          # previous_service.py takes the service from RamazanKara/Rubylight's releases, so list
+          # those: a fork has none of its own (fork change, not in upstream Rubylight).
+          $raw = gh api --paginate --slurp "repos/RamazanKara/Rubylight/releases?per_page=100"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $raw | python -c "import json, sys; pages = json.load(sys.stdin.buffer); json.dump([r for p in pages for r in p if not r.get('prerelease') or any(a.get('name', '').endswith('-windows-x64.zip') for a in r.get('assets', []))], open(sys.argv[1], 'w', encoding='utf-8'))" "$env:RUNNER_TEMP\releases.json"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
