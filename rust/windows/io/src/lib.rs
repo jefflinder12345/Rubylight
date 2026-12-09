@@ -12,6 +12,7 @@ pub mod clipboard;
 pub mod crash;
 pub mod files;
 pub mod firewall;
+pub mod guest_join_popup;
 pub mod hip;
 pub mod hotkey;
 pub mod input;

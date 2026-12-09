@@ -24,6 +24,7 @@ pub mod file_transfer;
 mod fuzz;
 pub mod game_files;
 pub mod game_settings;
+pub mod guest_join_popup;
 pub mod host_service;
 pub mod hub_sync;
 pub mod invites;

@@ -9,6 +9,7 @@
 //! (`stream::CaptureKey`) and its encoder its own, at the codec, size and bitrate it negotiated.
 use crate::state::{Host, Launch, Session, Shared};
 use butterpollo_session::{
+    guest_join_popup,
     multiclient::{
         self as policy, APPROVAL_WAIT, Admission, Ended, Guests, JoinPolicy, Kbm, Permission,
         Refusal, Source, Verdict,
@@ -396,6 +397,30 @@ fn end_stream(h: &Host, launch: &str, ended: Ended) {
     tracing::info!(launch = %launch, reason = ended.message(), "guest's stream ended by the host");
 }
 
+/// Answers join request `id` from the PC's join card, through the same calls the console uses.
+/// Fork addition: not part of upstream Rubylight.
+fn answer_from_popup(h: &Host, id: u32, outcome: guest_join_popup::JoinOutcome) {
+    use guest_join_popup::JoinOutcome;
+    let guests = &h.device_guests;
+    let result = match outcome {
+        JoinOutcome::LetIn { permission, stay } => guests.approve(id, permission, stay.lifetime()),
+        JoinOutcome::Deny => guests.deny(id),
+        JoinOutcome::Block => guests.revoke(h, id),
+        // Closed by the console's or Nightjar's answer, or out of time: the host already decides.
+        JoinOutcome::Cancelled | JoinOutcome::TimedOut => return,
+    };
+    match result {
+        Ok(()) => tracing::info!(request = id, ?outcome, "join answered on the PC"),
+        Err(error) => {
+            tracing::debug!(
+                request = id,
+                ?error,
+                "join was already decided when the PC card answered"
+            )
+        }
+    }
+}
+
 impl DeviceGuests {
     /// Wakes the background `guests` sweeper thread when parked idle.
     pub fn wake_sweeper(&self) {
@@ -484,23 +509,42 @@ impl DeviceGuests {
             Admission::Waiting { id } => id,
         };
         tracing::info!(client = %join.client.name, request = id, "device asks to join the running game; waiting for the player or the console");
-        // Alert the user via the Windows tray when a guest is waiting to join
-        // (essential when the game was started from the PC/console with no owner stream, issue #246).
-        let notice_id = format!("guest-join-{id}");
-        butterpollo_win_io::tray::notify_guest_join(
-            &notice_id,
-            "Guest wants to join",
-            &format!(
-                "{name} wants to join the running game. Click to open Rubylight and let them in."
-            ),
+        // Ask on the PC itself with a Parsec-style card (Let in / Deny / Block), answered through
+        // the same calls as the console. Without an interactive desktop, fall back to the tray
+        // notice (essential when the game was started from the PC/console with no owner stream,
+        // issue #246). Fork addition: the card is not part of upstream Rubylight.
+        let max_permission = invited.map_or(Permission::ControllerKeyboardMouse, |g| g.permission);
+        let default_permission =
+            invited.map_or_else(|| policy::default_permission(&config), |g| g.permission);
+        let answerer = Arc::clone(h);
+        let popup_shown = butterpollo_win_io::guest_join_popup::show(
+            butterpollo_win_io::guest_join_popup::JoinRequest {
+                request_id: id,
+                device_name: name.clone(),
+                default_permission,
+                max_permission,
+                timeout: APPROVAL_WAIT,
+            },
+            move |outcome| answer_from_popup(&answerer, id, outcome),
         );
-        struct GuestNoticeGuard(String);
+        let notice_id = format!("guest-join-{id}");
+        if !popup_shown {
+            butterpollo_win_io::tray::notify_guest_join(
+                &notice_id,
+                "Guest wants to join",
+                &format!(
+                    "{name} wants to join the running game. Click to open Rubylight and let them in."
+                ),
+            );
+        }
+        struct GuestNoticeGuard(String, u32);
         impl Drop for GuestNoticeGuard {
             fn drop(&mut self) {
                 butterpollo_win_io::tray::guest_join_ended(&self.0);
+                butterpollo_win_io::guest_join_popup::dismiss(self.1);
             }
         }
-        let _notice = GuestNoticeGuard(notice_id);
+        let _notice = GuestNoticeGuard(notice_id, id);
         let deadline = Instant::now() + APPROVAL_WAIT + Duration::from_secs(1);
         let mut state = locked(&self.state);
         loop {

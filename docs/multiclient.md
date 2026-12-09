@@ -89,6 +89,7 @@ A guest that loses its connection keeps its place and can come back.
 
 ## Where to manage guests
 
+- **The PC itself:** when a device asks to join, a small card appears in the bottom-right corner of the PC's screen with the device's name, **Can use** and **Stay** (click to change), **Block**, **Deny** and **Let in**, and a countdown. It never takes focus from the game. Answer with the mouse, with **Ctrl+Alt+Y** (let in) or **Ctrl+Alt+N** (deny), or on a controller by holding **View/Back** and pressing **A** (let in), **B** (deny), **X** (change permission) or **Y** (change stay). A sound plays when it appears. A game in exclusive fullscreen can hide the card; the hotkeys and the controller still answer it. The card closes on its own when the request is answered anywhere else. An invited device is never offered more than its invite allows. *(Fork addition, not in upstream Rubylight: `rust/core/session/src/guest_join_popup.rs`, `rust/windows/io/src/guest_join_popup.rs`.)*
 - **The owner's Nightjar:**
   - when a device asks to join, Android asks during the stream with **Let in** and **Deny**; Nightjar for Windows and Linux shows a notice and answers on the Control Center's **Guests** page;
   - the Control Center's **Guests** page, with each guest's permission, **Kick** and **Block**.
