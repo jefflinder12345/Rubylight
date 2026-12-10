@@ -4,6 +4,8 @@
 //! When a paired device asks to join the running game (`guest_join` = `ask`, or any invited
 //! device), the host shows a small always-on-top card with **Let in**, **Deny** and **Block**,
 //! a permission and a stay to choose, and a countdown to [`crate::multiclient::APPROVAL_WAIT`].
+//! The same card asks, as [`JoinKind::Connect`], before a device without Host control opens
+//! Desktop: there the device's own permissions apply, so it offers only a stay.
 //! The card never takes focus from the game: it answers to the mouse, to global hotkeys
 //! (Ctrl+Alt+Y / Ctrl+Alt+N) and to controller chords held with Back/View (see [`decode_pad`]).
 //!
@@ -11,6 +13,15 @@
 
 use crate::multiclient::Permission;
 use std::time::{Duration, Instant};
+
+/// What the card asks about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinKind {
+    /// A device joins the game someone plays, as a guest with a permission.
+    Join,
+    /// A device opens Desktop with its own permissions: the card offers only a stay.
+    Connect,
+}
 
 /// How long a guest may stay, as the console offers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +46,15 @@ impl Stay {
             Self::UntilGameEnds => "Until the game ends",
             Self::OneHour => "1 hour",
             Self::OneDay => "24 hours",
+        }
+    }
+
+    /// The label on a card of `kind`: a Desktop connection has no game to end, so its shortest
+    /// stay lets in this connection (and a reconnect right after it) only.
+    pub fn label_for(self, kind: JoinKind) -> &'static str {
+        match (kind, self) {
+            (JoinKind::Connect, Self::UntilGameEnds) => "This time only",
+            _ => self.label(),
         }
     }
 
@@ -116,6 +136,7 @@ pub enum JoinOutcome {
 pub struct JoinPopupState {
     pub request_id: u32,
     pub device_name: String,
+    pub kind: JoinKind,
     pub permission: Permission,
     /// The most this guest may get: an invited device never gets more than its invite.
     pub max_permission: Permission,
@@ -128,6 +149,7 @@ impl JoinPopupState {
     pub fn new(
         request_id: u32,
         device_name: String,
+        kind: JoinKind,
         default_permission: Permission,
         max_permission: Permission,
         asked: Instant,
@@ -141,6 +163,7 @@ impl JoinPopupState {
         Self {
             request_id,
             device_name,
+            kind,
             permission,
             max_permission,
             stay: Stay::UntilGameEnds,
@@ -158,6 +181,10 @@ impl JoinPopupState {
     }
 
     fn cycle_permission(&mut self) {
+        // A Desktop connection keeps the device's own permissions: there is none to choose.
+        if self.kind == JoinKind::Connect {
+            return;
+        }
         let allowed = rank(self.max_permission) + 1;
         self.permission = PERMISSIONS[(rank(self.permission) + 1) % allowed];
     }
@@ -231,6 +258,7 @@ mod tests {
             JoinPopupState::new(
                 7,
                 "Alex's Pixel".into(),
+                JoinKind::Join,
                 default,
                 max,
                 now,
@@ -264,6 +292,40 @@ mod tests {
         assert_eq!(p.permission, Permission::Controller);
         p.handle(JoinInput::CyclePermission);
         assert_eq!(p.permission, Permission::View);
+    }
+
+    #[test]
+    fn connect_card_offers_only_a_stay() {
+        let now = Instant::now();
+        let mut p = JoinPopupState::new(
+            9,
+            "EVANS_PC".into(),
+            JoinKind::Connect,
+            Permission::Controller,
+            Permission::ControllerKeyboardMouse,
+            now,
+            Duration::from_secs(45),
+        );
+        p.handle(JoinInput::CyclePermission);
+        assert_eq!(
+            p.permission,
+            Permission::Controller,
+            "no permission to pick"
+        );
+        assert_eq!(p.stay.label_for(p.kind), "This time only");
+        p.handle(JoinInput::CycleStay);
+        assert_eq!(p.stay.label_for(p.kind), "1 hour");
+        assert_eq!(
+            p.handle(JoinInput::LetIn),
+            Some(JoinOutcome::LetIn {
+                permission: Permission::Controller,
+                stay: Stay::OneHour
+            })
+        );
+        assert_eq!(
+            Stay::UntilGameEnds.label_for(JoinKind::Join),
+            "Until the game ends"
+        );
     }
 
     #[test]

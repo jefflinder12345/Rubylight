@@ -521,6 +521,7 @@ impl DeviceGuests {
             butterpollo_win_io::guest_join_popup::JoinRequest {
                 request_id: id,
                 device_name: name.clone(),
+                kind: guest_join_popup::JoinKind::Join,
                 default_permission,
                 max_permission,
                 timeout: APPROVAL_WAIT,

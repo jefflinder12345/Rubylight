@@ -9,13 +9,14 @@
 //!
 //! One card per waiting request, stacked upward; only the first card that registers the hotkeys
 //! gets them. A game in exclusive fullscreen can hide the card: the sound, the hotkeys and the
-//! controller chords still work then.
+//! controller chords still work then. A [`JoinKind::Connect`] card ("wants to connect", before a
+//! device opens Desktop) leaves out the permission row and is shorter.
 //!
 //! Fork addition: not part of upstream Rubylight (RamazanKara/Rubylight). The window lifecycle
 //! follows `crate::pairing_popup`.
 
 use butterpollo_session::guest_join_popup::{
-    Control, JoinInput, JoinOutcome, JoinPopupState, decode_pad, permission_label,
+    Control, JoinInput, JoinKind, JoinOutcome, JoinPopupState, decode_pad, permission_label,
 };
 use butterpollo_session::multiclient::Permission;
 use std::{
@@ -53,7 +54,16 @@ const VK_N: u32 = 0x4E;
 /// Card size at 96 DPI.
 const CARD_W: i32 = 440;
 const CARD_H: i32 = 240;
+/// A connect card has no permission row.
+const CARD_H_CONNECT: i32 = 202;
 const MARGIN: i32 = 16;
+
+fn card_height(kind: JoinKind) -> i32 {
+    match kind {
+        JoinKind::Join => CARD_H,
+        JoinKind::Connect => CARD_H_CONNECT,
+    }
+}
 
 // Same palette as the pairing popup (GDI COLORREF is 0x00BBGGRR).
 const BG_CARD: u32 = 0x0021_1814;
@@ -83,6 +93,7 @@ fn open_slots() -> std::sync::MutexGuard<'static, BTreeMap<u32, Slot>> {
 pub struct JoinRequest {
     pub request_id: u32,
     pub device_name: String,
+    pub kind: JoinKind,
     pub default_permission: Permission,
     pub max_permission: Permission,
     pub timeout: Duration,
@@ -138,12 +149,12 @@ pub fn dismiss(request_id: u32) {
 struct Layout {
     title: RECT,
     subtitle: RECT,
-    controls: [(Control, RECT); 5],
+    controls: Vec<(Control, RECT)>,
     hint: RECT,
 }
 
 impl Layout {
-    fn compute(scale: f32) -> Self {
+    fn compute(scale: f32, kind: JoinKind) -> Self {
         let s = |v: i32| (v as f32 * scale).round() as i32;
         let rect = |l: i32, t: i32, r: i32, b: i32| RECT {
             left: s(l),
@@ -158,17 +169,28 @@ impl Layout {
         let b0 = pad;
         let b1 = b0 + button_w + gap;
         let b2 = b1 + button_w + gap;
+        // A connect card has no permission row: everything below it moves up by one row.
+        let (mut controls, shift) = match kind {
+            JoinKind::Join => (vec![(Control::Permission, rect(pad, 76, right, 108))], 0),
+            JoinKind::Connect => (Vec::new(), 38),
+        };
+        controls.extend([
+            (Control::Stay, rect(pad, 114 - shift, right, 146 - shift)),
+            (
+                Control::Block,
+                rect(b0, 158 - shift, b0 + button_w, 196 - shift),
+            ),
+            (
+                Control::Deny,
+                rect(b1, 158 - shift, b1 + button_w, 196 - shift),
+            ),
+            (Control::LetIn, rect(b2, 158 - shift, right, 196 - shift)),
+        ]);
         Self {
             title: rect(pad, 14, right, 44),
             subtitle: rect(pad, 44, right, 66),
-            controls: [
-                (Control::Permission, rect(pad, 76, right, 108)),
-                (Control::Stay, rect(pad, 114, right, 146)),
-                (Control::Block, rect(b0, 158, b0 + button_w, 196)),
-                (Control::Deny, rect(b1, 158, b1 + button_w, 196)),
-                (Control::LetIn, rect(b2, 158, right, 196)),
-            ],
-            hint: rect(pad, 204, right, 230),
+            controls,
+            hint: rect(pad, 204 - shift, right, 230 - shift),
         }
     }
 
@@ -325,9 +347,10 @@ fn run_window(
         // Fails harmlessly when an earlier card registered the class.
         let _ = RegisterClassW(&class);
 
+        let kind = request.kind;
         let scale = (GetDpiForSystem().max(96) as f32) / 96.0;
         let width = (CARD_W as f32 * scale).round() as i32;
-        let height = (CARD_H as f32 * scale).round() as i32;
+        let height = (card_height(kind) as f32 * scale).round() as i32;
         let margin = (MARGIN as f32 * scale).round() as i32;
         let mut work = RECT::default();
         let have_work_area = SystemParametersInfoW(
@@ -352,6 +375,7 @@ fn run_window(
         let model = JoinPopupState::new(
             id,
             request.device_name,
+            kind,
             request.default_permission,
             request.max_permission,
             now,
@@ -360,7 +384,7 @@ fn run_window(
         let mut state = Box::new(WindowState {
             shown_seconds: model.remaining_seconds(now),
             model,
-            layout: Layout::compute(scale),
+            layout: Layout::compute(scale, kind),
             scale,
             pads: Pads::load(),
             hotkeys: false,
@@ -370,7 +394,10 @@ fn run_window(
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class_name,
-            w!("Rubylight: a device wants to join"),
+            match kind {
+                JoinKind::Join => w!("Rubylight: a device wants to join"),
+                JoinKind::Connect => w!("Rubylight: a device wants to connect"),
+            },
             WS_POPUP,
             x,
             y,
@@ -603,9 +630,14 @@ unsafe fn draw(hdc: HDC, client: RECT, state: &WindowState) {
         let hint_font = font(px(12), 400);
         let inset = (10.0 * state.scale).round() as i32;
 
+        let kind = state.model.kind;
+        let (verb, asking) = match kind {
+            JoinKind::Join => ("join", "Asking to join the game you're playing"),
+            JoinKind::Connect => ("connect", "Asking to see and use your screen"),
+        };
         text(
             hdc,
-            &format!("{} wants to join", state.model.device_name),
+            &format!("{} wants to {verb}", state.model.device_name),
             state.layout.title,
             TEXT_PRIMARY,
             title_font,
@@ -614,7 +646,7 @@ unsafe fn draw(hdc: HDC, client: RECT, state: &WindowState) {
         text(
             hdc,
             &format!(
-                "Asking to join the game you're playing · {}s",
+                "{asking} · {}s",
                 state.model.remaining_seconds(Instant::now())
             ),
             state.layout.subtitle,
@@ -632,7 +664,7 @@ unsafe fn draw(hdc: HDC, client: RECT, state: &WindowState) {
                 ),
                 Control::Stay => (
                     BG_BUTTON,
-                    format!("Stay:  {}   ›", state.model.stay.label()),
+                    format!("Stay:  {}   ›", state.model.stay.label_for(kind)),
                     DT_LEFT,
                 ),
                 Control::Block => (BG_DENY, "Block".to_owned(), DT_CENTER),
@@ -702,15 +734,36 @@ mod tests {
 
     #[test]
     fn layout_hits_each_control_and_nothing_between() {
-        let layout = Layout::compute(1.0);
+        let layout = Layout::compute(1.0, JoinKind::Join);
         assert_eq!(layout.hit_test(30, 90), Some(Control::Permission));
         assert_eq!(layout.hit_test(30, 130), Some(Control::Stay));
         assert_eq!(layout.hit_test(30, 170), Some(Control::Block));
         assert_eq!(layout.hit_test(CARD_W / 2, 170), Some(Control::Deny));
         assert_eq!(layout.hit_test(CARD_W - 30, 170), Some(Control::LetIn));
         assert_eq!(layout.hit_test(30, 20), None, "the title is not a button");
-        let scaled = Layout::compute(1.5);
+        let scaled = Layout::compute(1.5, JoinKind::Join);
         assert_eq!(scaled.hit_test(45, 255), Some(Control::Block));
+    }
+
+    #[test]
+    fn connect_layout_has_no_permission_row_and_fits_its_card() {
+        let layout = Layout::compute(1.0, JoinKind::Connect);
+        assert!(
+            layout
+                .controls
+                .iter()
+                .all(|(control, _)| *control != Control::Permission)
+        );
+        assert_eq!(layout.hit_test(30, 90), Some(Control::Stay));
+        assert_eq!(layout.hit_test(30, 132), Some(Control::Block));
+        assert_eq!(layout.hit_test(CARD_W - 30, 132), Some(Control::LetIn));
+        assert!(layout.hint.bottom <= CARD_H_CONNECT);
+        assert!(
+            layout
+                .controls
+                .iter()
+                .all(|(_, r)| r.bottom <= layout.hint.top)
+        );
     }
 
     #[test]

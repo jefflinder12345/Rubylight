@@ -124,6 +124,30 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     let plain = matches!(control, None | Some(Control::Resume | Control::RunningGame))
         && !args.get("input_only").is_some_and(|v| v == "1")
         && !args.get("remote_monitor").is_some_and(|v| v == "1");
+    // A fresh Desktop launch by a device without Host control may wait for the PC's answer
+    // (`connect_ask`, fork addition); joining the running app goes to the guest gate below.
+    if plain
+        && control.is_none()
+        && !resume
+        && !joins_running
+        && !invited_view
+        && !guest_view_only
+        && !crate::nvhttp::launch_steps::mic_only_requested(&args)
+        && let Err(refusal) = crate::connect_ask::gate(
+            &h,
+            &client,
+            requested,
+            args.get("appuuid").map(String::as_str),
+        )
+    {
+        return launch_response(
+            Err(LaunchFailure(refusal.status(), refusal.message()).into()),
+            requested,
+            "gamesession",
+            false,
+            false,
+        );
+    }
     let mut gate_attempts = 0u8;
     let (guest, _transition) = loop {
         let active_now = remote_game(&h);

@@ -2,16 +2,18 @@
 //! and answers: mouse, Ctrl+Alt+Y / Ctrl+Alt+N, and controller chords held with View/Back.
 //!
 //! ```text
-//! python tools/dev.py cargo -- run -p butterpollo-win-io --example guest_join_popup_demo -- [cards] [seconds] [cap]
+//! python tools/dev.py cargo -- run -p butterpollo-win-io --example guest_join_popup_demo -- [cards] [seconds] [cap] [kind]
 //! ```
 //!
 //! `cards` (default 1) opens that many cards at once to check stacking; `seconds` (default 45)
 //! is the countdown; `cap` is `view`, `controller` or `all` (default `all`), the most an invited
-//! device may get. Prints each card's outcome and exits when all are answered. Press Enter in the
+//! device may get; `kind` is `join` (default) or `connect`, the card asked before a device opens
+//! Desktop. Prints each card's outcome and exits when all are answered. Press Enter in the
 //! console to dismiss every open card, as an answer from the console or Nightjar would.
 //!
 //! Fork addition: not part of upstream Rubylight (RamazanKara/Rubylight).
 
+use butterpollo_session::guest_join_popup::JoinKind;
 use butterpollo_session::multiclient::Permission;
 use butterpollo_win_io::guest_join_popup::{self, JoinRequest};
 use std::{sync::mpsc, thread, time::Duration};
@@ -24,6 +26,10 @@ fn main() {
         Some("view") => Permission::View,
         Some("controller") => Permission::Controller,
         _ => Permission::ControllerKeyboardMouse,
+    };
+    let kind = match args.next().as_deref() {
+        Some("connect") => JoinKind::Connect,
+        _ => JoinKind::Join,
     };
     let names = [
         "Alex's Pixel",
@@ -41,6 +47,7 @@ fn main() {
             JoinRequest {
                 request_id: id,
                 device_name: names[n as usize % names.len()].to_owned(),
+                kind,
                 default_permission: Permission::Controller,
                 max_permission: cap,
                 timeout: Duration::from_secs(seconds),

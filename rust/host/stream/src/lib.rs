@@ -1,6 +1,8 @@
 //! Rubylight host stream runtime: Moonlight HTTP/RTSP/ENet servers, session lifecycle,
 //! capture/encode/audio/input workers, and hardware/process orchestration.
 pub mod auto_lock;
+/// Fork addition: asks on the PC before a device opens Desktop.
+pub(crate) mod connect_ask;
 pub mod continue_here;
 pub mod controller_sessions;
 pub mod couch_menu;
