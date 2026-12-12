@@ -1,0 +1,2 @@
+# System audio except one app
+- **Leave Discord out of the stream.** Audio source has a new choice, **System audio except one app**: the stream carries all of the PC's sound except one program's, Discord by default (**App to leave out**), so a friend in your voice call hears the game but not themselves. It works with Desktop and with games you start yourself, needs Windows build 20348 or newer and streams stereo.

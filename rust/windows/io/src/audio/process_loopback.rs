@@ -70,8 +70,21 @@ pub struct Activation {
     started: std::time::Instant,
 }
 impl Activation {
+    /// Captures `process` and its descendants only (game-only audio).
     pub fn new(process: crate::process::AudioProcess) -> Result<Self> {
-        anyhow::ensure!(process.alive(), "game process is no longer running");
+        Self::with_mode(process, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE)
+    }
+    /// Captures every process's sound except `process` and its descendants
+    /// ("System audio except one app"). Fork addition: not part of upstream
+    /// Rubylight (RamazanKara/Rubylight).
+    pub fn excluding(process: crate::process::AudioProcess) -> Result<Self> {
+        Self::with_mode(process, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE)
+    }
+    fn with_mode(
+        process: crate::process::AudioProcess,
+        mode: PROCESS_LOOPBACK_MODE,
+    ) -> Result<Self> {
+        anyhow::ensure!(process.alive(), "the target process is no longer running");
         let (sender, receiver) = mpsc::sync_channel(1);
         let mut completion = Completion {
             params: Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {
@@ -79,7 +92,7 @@ impl Activation {
                 Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
                     ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
                         TargetProcessId: process.identity.pid,
-                        ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                        ProcessLoopbackMode: mode,
                     },
                 },
             }),
@@ -305,6 +318,39 @@ mod tests {
                 assert!(samples.iter().all(|sample| sample.abs() < 0.0001));
             }
         }
+        Ok(())
+    }
+
+    /// Leaving out a process activates the same way, and the capture follows the
+    /// process it leaves out: what it reads is everything else, so no level is
+    /// asserted, only that it opens, reads and tells which process it leaves out.
+    #[test]
+    fn native_capture_excluding_a_process_opens_and_reads() -> Result<()> {
+        let _com = crate::os_helpers::ComGuard::new()?;
+        let process = current_process();
+        let pending = match Activation::excluding(process.clone()) {
+            Ok(pending) => pending,
+            Err(error) => {
+                eprintln!("process audio unavailable: {error:#}");
+                return Ok(());
+            }
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        let mut capture = loop {
+            match pending.poll(2) {
+                Ok(Some(capture)) => break capture,
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                Ok(None) => anyhow::bail!("activation never completed"),
+                Err(error) => {
+                    eprintln!("process audio unavailable: {error:#}");
+                    return Ok(());
+                }
+            }
+        };
+        assert_eq!(capture.process_identity(), Some(process.identity));
+        let _ = capture.read(240)?;
         Ok(())
     }
 }

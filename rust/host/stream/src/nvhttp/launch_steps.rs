@@ -638,7 +638,8 @@ pub(super) fn prepare_launch_app(
         steam_big_picture = config.steam_big_picture();
         effective_host_audio = crate::stream::plays_host_audio(&config, launch);
         if config.boolean("stream_audio", true)
-            && config.get("audio_capture_mode", "system") == "system"
+            // "except" (fork addition) routes like System audio.
+            && matches!(config.get("audio_capture_mode", "system"), "system" | "except")
             && !(launch.role == Role::RemoteMonitor
                 && config.boolean("remote_monitor_mute_audio", false))
         {

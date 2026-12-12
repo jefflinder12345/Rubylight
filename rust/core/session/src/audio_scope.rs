@@ -1,6 +1,8 @@
 //! Process selection for game-only audio. Never select a desktop/launcher by
 //! name or foreground window; identities must come from the owned launch job
 //! or the launcher's existing game tracker, including creation times.
+//! [`named_root`] is the one lookup by name: the app that "System audio except
+//! one app" leaves out, where a wrong match can only leave sound out.
 use std::collections::BTreeMap;
 
 use anyhow::{Result, ensure};
@@ -87,9 +89,93 @@ pub fn tree(root: Identity, processes: &[crate::steam::Process]) -> Vec<Identity
     found
 }
 
+/// The program "System audio except one app" leaves out: the earliest started
+/// process whose file name is `name` (any case, `.exe` and a folder optional)
+/// and whose parent has another name, so the loopback leaves out its whole
+/// tree. Unlike game-only audio, a name is enough here: a wrong match can only
+/// leave sound out, never capture more.
+///
+/// Fork addition: not part of upstream Rubylight (RamazanKara/Rubylight).
+pub fn named_root(name: &str, processes: &[crate::steam::Process]) -> Option<Identity> {
+    fn stem(name: &str) -> String {
+        let file = name.trim().rsplit(['\\', '/']).next().unwrap_or_default();
+        let lower = file.to_lowercase();
+        lower.strip_suffix(".exe").unwrap_or(&lower).to_owned()
+    }
+    let wanted = stem(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    let named = |p: &crate::steam::Process| stem(&p.name) == wanted;
+    processes
+        .iter()
+        .filter(|p| p.pid != 0 && p.started != 0 && named(p))
+        .filter(|p| {
+            !processes.iter().any(|parent| {
+                parent.pid == p.parent
+                    && parent.pid != p.pid
+                    && parent.started != 0
+                    && parent.started <= p.started
+                    && named(parent)
+            })
+        })
+        .min_by_key(|p| (p.started, p.pid))
+        .map(|p| Identity {
+            pid: p.pid,
+            started: p.started,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn named(pid: u32, parent: u32, started: u64, name: &str) -> crate::steam::Process {
+        crate::steam::Process {
+            name: name.to_owned(),
+            ..process(pid, parent, started)
+        }
+    }
+    #[test]
+    fn the_app_left_out_is_its_first_top_process() {
+        let all = [
+            named(5, 1, 50, "Update.exe"),
+            named(10, 5, 100, "Discord.exe"),
+            named(11, 10, 110, "Discord.exe"),
+            named(12, 10, 120, "Discord.exe"),
+            named(20, 1, 200, "game.exe"),
+        ];
+        let pid = |name: &str| named_root(name, &all).map(|identity| identity.pid);
+        assert_eq!(
+            pid("Discord.exe"),
+            Some(10),
+            "children of its own name are in its tree"
+        );
+        assert_eq!(pid("discord"), Some(10), "any case, .exe optional");
+        assert_eq!(
+            pid(r"C:\Users\me\AppData\Local\Discord\app-1.0\Discord.exe"),
+            Some(10)
+        );
+        assert_eq!(pid("  Discord.exe "), Some(10));
+        assert_eq!(pid("Slack.exe"), None);
+        assert_eq!(pid(""), None, "an empty name leaves nothing out");
+        assert_eq!(pid(".exe"), None);
+    }
+    #[test]
+    fn a_second_copy_or_an_unreadable_process_is_not_chosen() {
+        let all = [
+            named(30, 1, 300, "Discord.exe"),
+            named(10, 1, 100, "Discord.exe"),
+            // A process this one may not open has no creation time.
+            named(7, 1, 0, "Discord.exe"),
+        ];
+        assert_eq!(named_root("Discord.exe", &all).unwrap().pid, 10);
+        // A child older than the parent whose ID it names is not that parent's child.
+        let reused = [
+            named(10, 1, 100, "Discord.exe"),
+            named(40, 10, 90, "Discord.exe"),
+        ];
+        assert_eq!(named_root("Discord.exe", &reused).unwrap().pid, 40);
+    }
     #[test]
     fn the_tree_is_the_root_and_its_descendants_only() {
         let root = Identity {

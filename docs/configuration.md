@@ -11,7 +11,7 @@ This guide covers each feature's settings by topic. [All settings](#all-settings
 | Basics | [How configuration works](#how-configuration-works) · [Defaults and why](#defaults-and-why) · [Stream presets](#stream-presets) |
 | Picture and displays | [Capture and video](#capture-and-video) ([capture](#graphics-card-and-capture-method) · [codecs and HDR](#codecs-full-chroma-and-hdr) · [PyroWave](#pyrowave) · [packet pacing](#packet-pacing) · [AMD AMF](#amd-amf-encoder-settings) · [encoder focus](#encoder-focus) · [NVIDIA NVENC](#nvidia-nvenc)) · [Displays and RTSS](#displays-and-rtss) |
 | Network | [Adaptive bitrate](#adaptive-bitrate) · [Error correction chosen by the device](#error-correction-chosen-by-the-device) · [Roaming](#roaming) |
-| Sound | [Game-only audio](#game-only-audio) · [PCM and Dolby Digital audio](#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](#surround-night-mode-and-headphone-surround) |
+| Sound | [Game-only audio](#game-only-audio) · [System audio except one app](#system-audio-except-one-app) · [PCM and Dolby Digital audio](#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](#surround-night-mode-and-headphone-surround) |
 | Input | [Keyboard, touch, pen and cursor](#keyboard-touch-pen-and-cursor) · [Controllers](#controllers) · [MoonDeck](#moondeck) · [Couch menu](#couch-menu) |
 | Games | [Close apps on disconnect](#close-apps-on-disconnect) · [When a Playnite game closes](#when-a-playnite-game-closes) · [Playnite launch focus](#playnite-launch-focus) · [ROM folders](#rom-folders) · [Launch focus](#launch-focus) · [Radeon settings per game](#radeon-settings-per-game) · [Managed game files](#managed-game-files) · [Game settings per device](#game-settings-per-device) · [Neural Rendering](#neural-rendering) · [Background streaming](#background-streaming) |
 | Apps and devices | [Settings for one app or device](#settings-for-one-app-or-device) · [Host control, session actions and Radeon settings](#host-control-session-actions-and-radeon-settings) |
@@ -484,6 +484,28 @@ and an actionable session warning. They never switch to system capture.
 Choose a direct executable entry or explicitly select System audio to resolve
 those cases. Arbitrary multi-application selection and separate volume mixing
 are not available.
+
+## System audio except one app
+
+*Fork addition, not in upstream Rubylight: `rust/host/stream/src/stream/except_audio.rs`.*
+
+**Audio source → System audio except one app** (`audio_capture_mode = except`)
+streams all of the PC's sound except one program's, named in **App to leave
+out** (`audio_exclude_app`, default `Discord.exe`), together with every process
+it starts. A friend in your voice call then hears your game but not
+themselves. It works with **Desktop** and with games you start yourself, where
+Game only has no game to follow. Reconnect to apply.
+
+It uses [Windows application loopback](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)
+in its exclude mode, so it needs Windows build 20348 or newer and captures
+stereo, mapped to the negotiated layout. Windows leaves out one process tree per
+capture, so one app: the earliest started copy whose parent has another name.
+While that app isn't running, the stream carries all sound, and it leaves the app
+out again within about two seconds of the app starting; a restart of the app does
+the same. Routing is System audio's: unless the client asks to play sound on the
+PC too, the PC's default playback device moves to the virtual device, the left-out
+app with it. A capture that fails sends silence and an `audio_except` warning
+and retries; it never switches to another mode.
 
 ## PCM and Dolby Digital audio
 
@@ -1276,7 +1298,8 @@ Every setting in the console, with its key and the default an unset key uses, in
 | --- | --- | --- | --- |
 | **Sound: Stream audio** | `stream_audio` | `true` | Send this PC's audio to the client device. Turn off for video-only remote monitor streams. |
 | Sound: Keep PC audio playing | `play_audio_on_pc` | `false` | Keep audio playing on this PC's speakers while streaming instead of muting them with virtual speakers. |
-| Sound: Audio source | `audio_capture_mode` | `system` (System audio) | System audio captures all PC sound. Game only captures just the launched game in stereo, excluding browsers and notifications. |
+| Sound: Audio source | `audio_capture_mode` | `system` (System audio) | System audio captures all PC sound. Game only captures just the launched game; System audio except one app leaves out one app, such as Discord. |
+| Sound: App to leave out | `audio_exclude_app` | `Discord.exe` | The program whose sound System audio except one app leaves out of the stream, with everything it starts: its file name, such as Discord.exe. |
 | Audio devices: Audio output device | `audio_sink` | empty | Windows playback device to capture when PC audio stays active or no virtual speakers are used. Leave empty for the Windows default. |
 | Audio devices: Virtual audio device | `virtual_sink` | empty | Virtual speakers set as the Windows default during a stream so your PC stays silent. Leave empty to use Steam Streaming Speakers. |
 | Audio devices: Capture without switching default | `audio_sink_capture_only` | `false` | Capture the chosen Audio output device without making it the Windows default. Only apps routed to that device will be heard. |

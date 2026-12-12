@@ -263,13 +263,13 @@ impl Media {
         let _com = ComGuard::new()?;
         let _priority = Priority::input();
         let config = effective_config(&h, &s.launch)?;
-        let game_audio = config.get("audio_capture_mode", "system") == "game";
+        let mode = config.get("audio_capture_mode", "system");
+        let game_audio = mode == "game";
+        // Fork addition: System audio, captured without one app (`except_audio`).
+        let except = mode == except_audio::MODE;
         anyhow::ensure!(
-            matches!(
-                config.get("audio_capture_mode", "system"),
-                "system" | "game"
-            ),
-            "unknown audio capture mode; choose System audio or Game only in Audio settings"
+            matches!(mode, "system" | "game") || except,
+            "unknown audio capture mode; choose System audio, Game only or System audio except one app in Audio settings"
         );
         let muted = !config.boolean("stream_audio", true)
             || (s.launch.role == Role::RemoteMonitor
@@ -290,7 +290,8 @@ impl Media {
             &s,
             &config,
             &h.audio_memory,
-            game_audio,
+            // Both process captures are stereo.
+            game_audio || except,
             muted || hires,
         )?;
         let capture_channels = couch.capture_channels();
@@ -332,6 +333,17 @@ impl Media {
                 h.clone(),
                 s.clone(),
                 config.clone(),
+            )?)
+        } else {
+            None
+        };
+        let mut except_capture = if except && !muted {
+            Some(except_audio::ExceptAudio::start(
+                h.clone(),
+                s.clone(),
+                config
+                    .get("audio_exclude_app", except_audio::DEFAULT_APP)
+                    .to_owned(),
             )?)
         } else {
             None
@@ -498,6 +510,15 @@ impl Media {
                     }
                 });
             }
+            if let Some(except_capture) = &mut except_capture {
+                except_capture.update(&s, &mut capture, &mut |mut old| {
+                    let waited = old.since_drained();
+                    audio_sink::retire(&mut old, waited, &mut loss, &mut pace, Instant::now());
+                    if let Some(assembler) = &mut assembler {
+                        pace.host_dropped(assembler.discard_frames());
+                    }
+                });
+            }
             if upkeep.as_ref().is_some_and(RouteUpkeep::take_changed) {
                 // The upkeep moved to another sink (an endpoint event): switch now, not at the next check.
                 audio_check = Instant::now();
@@ -565,7 +586,11 @@ impl Media {
                             )?)
                             .sink(),
                     };
-                    if selected != sink {
+                    // Leaving one app out captures every device's sound: a new sink
+                    // changes only the routing, so that capture keeps going.
+                    if selected != sink && except {
+                        sink = selected;
+                    } else if selected != sink {
                         if !sink.is_empty() {
                             s.launch.warnings.event("audio_device_changed", "Audio capture device changed because the Windows default playback device changed. WASAPI is reopening and sound may briefly pause; select a fixed capture sink if the change was unintended.", butterpollo_session::session::EVENT_PERIOD);
                         }
@@ -587,7 +612,7 @@ impl Media {
                     // Pinning the sink only disables following the Windows
                     // default. Even a fixed endpoint must reopen after a
                     // driver reset, format change or temporary disconnect.
-                    if capture.is_none() {
+                    if capture.is_none() && !except {
                         let formatted = route.set_channels(capture_channels);
                         let opened = Loopback::new_sink_rate_traced(
                             capture_channels,

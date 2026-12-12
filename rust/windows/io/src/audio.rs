@@ -268,8 +268,9 @@ impl Loopback {
     pub fn process_identity(&self) -> Option<butterpollo_session::audio_scope::Identity> {
         self.process.as_ref().map(|p| p.identity)
     }
-    /// Captures the verified game process and its children, across playback
-    /// devices. It never switches/mutes endpoints or captures other processes.
+    /// A process loopback across playback devices: the verified game process and
+    /// its children, or everything but a left-out process tree. It never
+    /// switches/mutes endpoints; `process` is the tree it includes or leaves out.
     fn from_process_client(
         output_channels: usize,
         output_rate: u32,
@@ -278,7 +279,7 @@ impl Loopback {
     ) -> Result<Self> {
         anyhow::ensure!(
             process.alive(),
-            "game process exited during audio activation"
+            "the captured process exited during audio activation"
         );
         // An explicit 48 kHz float stereo format works independently of an
         // endpoint mix format. Surround streams receive a documented stereo
@@ -421,7 +422,7 @@ impl Loopback {
     pub fn read_into(&mut self, frames: usize, out: &mut Vec<f32>) -> Result<bool> {
         anyhow::ensure!(
             self.process.as_ref().is_none_or(|process| process.alive()),
-            "game audio process exited; waiting for a verified surviving game process"
+            "the process this audio capture follows exited"
         );
         // SAFETY: GetBuffer returns `count` frames of `channels` samples of `bits` bits each, read
         // only before ReleaseBuffer; each read is unaligned and inside that packet.

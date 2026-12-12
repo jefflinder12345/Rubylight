@@ -19,6 +19,7 @@ mod device_recovery;
 pub mod dvr;
 #[cfg(test)]
 mod encoder_tests;
+mod except_audio;
 pub(crate) mod frame_warp;
 mod frame_warp_prior;
 mod game_audio;

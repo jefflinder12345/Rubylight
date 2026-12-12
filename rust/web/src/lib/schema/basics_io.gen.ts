@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { type Setting } from '../settings-types';
-import { audioHapticsOn, controllerOn, couchMenuOn, gripOptions, keyboardOn, mouseOn, on, rumbleOn, streamsAudio, systemAudio, text } from './rules.gen';
+import { audioHapticsOn, controllerOn, couchMenuOn, gripOptions, keyboardOn, mouseOn, on, read, rumbleOn, streamsAudio, systemAudio, text } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -27,14 +27,26 @@ export const settings: Setting[] = [
   {
     key: 'audio_capture_mode',
     label: 'Audio source',
-    description: 'System audio captures all PC sound. Game only captures just the launched game in stereo, excluding browsers and notifications.',
-    details: 'Reconnect to apply. Game only requires a verified game process (otherwise streams silence with a warning), outputs stereo only, and routes the game to virtual speakers without changing the Windows default.',
+    description: 'System audio captures all PC sound. Game only captures just the launched game; System audio except one app leaves out one app, such as Discord.',
+    details: "Reconnect to apply. Game only requires a verified game process (otherwise streams silence with a warning), outputs stereo only, excludes browsers and notifications, and routes the game to virtual speakers without changing the Windows default. System audio except one app keeps a friend in your voice call from hearing themselves, works with Desktop too, outputs stereo only and needs Windows build 20348 or newer; while the app isn't running it captures all sound.",
     category: 'audio',
     group: 'Sound',
-    control: { kind: 'select', options: [{ value: 'system', label: 'System audio' }, { value: 'game', label: 'Game only (stereo)' }] },
+    control: { kind: 'select', options: [{ value: 'system', label: 'System audio' }, { value: 'game', label: 'Game only (stereo)' }, { value: 'except', label: 'System audio except one app (stereo)' }] },
     default: 'system',
     inactiveHint: 'Enable Stream audio to use this setting.',
     visibleWhen: streamsAudio,
+  },
+  {
+    key: 'audio_exclude_app',
+    label: 'App to leave out',
+    description: 'The program whose sound System audio except one app leaves out of the stream, with everything it starts: its file name, such as Discord.exe.',
+    details: 'Reconnect to apply. Windows leaves out one program per stream; the first one started under this name counts.',
+    category: 'audio',
+    group: 'Sound',
+    control: { kind: 'text' },
+    default: 'Discord.exe',
+    inactiveHint: 'Choose System audio except one app in Audio source to use this setting.',
+    visibleWhen: (values) => streamsAudio(values) && read(values, 'audio_capture_mode', 'system') === 'except',
   },
   {
     key: 'audio_night_mode',

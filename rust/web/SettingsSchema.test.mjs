@@ -1002,7 +1002,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 227);
+  assert.equal(parts.length, 228);
 });
 
 test('stream-scoped Steam Big Picture and physical monitor privacy curtain default off and are overridable', () => {
