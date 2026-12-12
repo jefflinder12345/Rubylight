@@ -1,9 +1,10 @@
-//! Asks on the PC before a device opens Desktop: the "wants to connect" card.
+//! Asks on the PC before a device connects: the "wants to connect" card.
 //!
 //! With **When another device joins the running game** on **Ask the player** (`guest_join` =
-//! `ask`), a fresh Desktop launch by a device without Host control waits for an answer on the
-//! PC's card (`butterpollo_win_io::guest_join_popup`, [`JoinKind::Connect`]), as joining a game
-//! does. Joining a running Desktop goes through `crate::multiclient` instead. **Let in** admits
+//! `ask`), every plain start or resume by a device without Host control, of Desktop or a game,
+//! waits for an answer on the PC's card (`butterpollo_win_io::guest_join_popup`,
+//! [`JoinKind::Connect`]), as joining a game does: a PC for friends, where each connection is
+//! approved. Joining the running app goes through `crate::multiclient` instead. **Let in** admits
 //! the device with its own permissions for the chosen stay ("This time only" covers a reconnect
 //! within [`ONCE`]); **Deny** or no answer within [`APPROVAL_WAIT`] refuses this launch; **Block**
 //! refuses the device until the host restarts. Without an interactive desktop nobody can answer,
@@ -17,9 +18,8 @@ use crate::state::Shared;
 use butterpollo_session::{
     guest_join_popup::{JoinKind, JoinOutcome},
     multiclient::{APPROVAL_WAIT, JoinPolicy, Permission, Refusal},
-    state::{App, Client},
+    state::Client,
 };
-use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Condvar, Mutex, MutexGuard, PoisonError, atomic::Ordering},
@@ -107,51 +107,20 @@ fn book() -> MutexGuard<'static, Book> {
     BOOK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether a launch asks first: `guest_join` asks, the device has no Host control, and it opens
-/// Desktop fresh (not a resume, a join of the running app, or a stream of another kind).
-pub(crate) fn asks(policy: JoinPolicy, host_control: bool, opens_desktop: bool) -> bool {
-    policy == JoinPolicy::Ask && !host_control && opens_desktop
+/// Whether a launch asks first: `guest_join` asks and the device has no Host control. Every
+/// plain start or resume asks, Desktop or a game; joining the running app asks through
+/// `crate::multiclient`, and a remembered answer ([`Book::known`]) lets it through.
+pub(crate) fn asks(policy: JoinPolicy, host_control: bool) -> bool {
+    policy == JoinPolicy::Ask && !host_control
 }
 
-/// An app that starts nothing: no command and no detached commands, as Desktop.
-pub(crate) fn starts_nothing(app: &App) -> bool {
-    let blank = |value: &Value| value.as_str().is_none_or(|text| text.trim().is_empty());
-    app.cmd.trim().is_empty()
-        && app
-            .extra
-            .get("detached")
-            .and_then(Value::as_array)
-            .is_none_or(|commands| commands.iter().all(blank))
-}
-
-/// Whether launch `requested` (or `appuuid`) names an app that starts nothing.
-fn opens_desktop(h: &Shared, requested: u32, appuuid: Option<&str>) -> bool {
-    h.apps
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .find(|app| {
-            (requested != 0 && (app.id() == requested || app.aliases.contains(&requested)))
-                || appuuid.is_some_and(|uuid| {
-                    !uuid.is_empty() && app.extra.get("uuid").and_then(Value::as_str) == Some(uuid)
-                })
-        })
-        .is_some_and(starts_nothing)
-}
-
-/// The launch path's check for a fresh, plain launch (`nvhttp::launch`): `Ok` lets it go on.
+/// The launch path's check for a plain start or resume (`nvhttp::launch`): `Ok` lets it go on.
 /// Waits up to [`APPROVAL_WAIT`] for the PC's answer when it asks.
-pub(crate) fn gate(
-    h: &Shared,
-    client: &Client,
-    requested: u32,
-    appuuid: Option<&str>,
-) -> Result<(), Refusal> {
+pub(crate) fn gate(h: &Shared, client: &Client) -> Result<(), Refusal> {
     let config = h.config_snapshot();
     if !asks(
         JoinPolicy::from_config(&config),
         client.allows_host_control(),
-        opens_desktop(h, requested, appuuid),
     ) {
         return Ok(());
     }
@@ -161,7 +130,7 @@ pub(crate) fn gate(
 fn ask(h: &Shared, device: &str, name: &str) -> Result<(), Refusal> {
     let mut state = book();
     if let Some(known) = state.known(device, Instant::now()) {
-        tracing::info!(client = %name, allowed = known.is_ok(), "Desktop connection already answered on the PC");
+        tracing::info!(client = %name, allowed = known.is_ok(), "connection already answered on the PC");
         return known;
     }
     // A request already answered is spent; one still waiting is shared by this launch.
@@ -180,7 +149,7 @@ fn ask(h: &Shared, device: &str, name: &str) -> Result<(), Refusal> {
                 .pending
                 .insert(device.to_owned(), Pending { id, outcome: None });
             drop(state);
-            tracing::info!(client = %name, request = id, "device asks to connect to Desktop; waiting for the PC");
+            tracing::info!(client = %name, request = id, "device asks to connect; waiting for the PC");
             let answering = device.to_owned();
             let shown = butterpollo_win_io::guest_join_popup::show(
                 butterpollo_win_io::guest_join_popup::JoinRequest {
@@ -198,7 +167,7 @@ fn ask(h: &Shared, device: &str, name: &str) -> Result<(), Refusal> {
                 if state.pending.get(device).is_some_and(|p| p.id == id) {
                     state.pending.remove(device);
                 }
-                tracing::warn!(client = %name, "no interactive desktop to ask on; Desktop connection refused as unanswered");
+                tracing::warn!(client = %name, "no interactive desktop to ask on; connection refused as unanswered");
                 return Err(Refusal::Unanswered);
             }
             id
@@ -210,7 +179,7 @@ fn ask(h: &Shared, device: &str, name: &str) -> Result<(), Refusal> {
             Some(pending) if pending.id == id => {
                 if let Some(outcome) = pending.outcome {
                     let verdict = state.settle(device, outcome, Instant::now());
-                    tracing::info!(client = %name, request = id, ?outcome, "Desktop connection answered on the PC");
+                    tracing::info!(client = %name, request = id, ?outcome, "connection answered on the PC");
                     return verdict;
                 }
             }
@@ -248,36 +217,16 @@ fn answer(device: &str, id: u32, outcome: JoinOutcome) {
 mod tests {
     use super::*;
     use butterpollo_session::guest_join_popup::Stay;
-    use serde_json::json;
 
     #[test]
-    fn asks_only_when_set_to_ask_for_desktop_without_host_control() {
-        assert!(asks(JoinPolicy::Ask, false, true));
-        assert!(!asks(JoinPolicy::Off, false, true), "off asks nobody");
-        assert!(!asks(JoinPolicy::Allow, false, true), "allow asks nobody");
+    fn asks_every_device_without_host_control_when_set_to_ask() {
+        assert!(asks(JoinPolicy::Ask, false));
+        assert!(!asks(JoinPolicy::Off, false), "off asks nobody");
+        assert!(!asks(JoinPolicy::Allow, false), "allow asks nobody");
         assert!(
-            !asks(JoinPolicy::Ask, true, true),
+            !asks(JoinPolicy::Ask, true),
             "Host control is the PC's owner"
         );
-        assert!(
-            !asks(JoinPolicy::Ask, false, false),
-            "only Desktop asks here"
-        );
-    }
-
-    #[test]
-    fn desktop_is_an_app_that_starts_nothing() {
-        let app = |value| serde_json::from_value::<App>(value).unwrap();
-        assert!(starts_nothing(&app(json!({"name": "Desktop"}))));
-        assert!(starts_nothing(&app(
-            json!({"name": "Desktop", "cmd": "  ", "detached": []})
-        )));
-        assert!(!starts_nothing(&app(
-            json!({"name": "Game", "cmd": "game.exe"})
-        )));
-        assert!(!starts_nothing(&app(
-            json!({"name": "Steam Big Picture", "detached": ["steam://open/bigpicture"]})
-        )));
     }
 
     #[test]
